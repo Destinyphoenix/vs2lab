@@ -10,6 +10,7 @@ Chord Application
 import logging
 import sys
 import multiprocessing as mp
+import random
 
 import chordnode as chord_node
 import constChord
@@ -24,12 +25,24 @@ class DummyChordClient:
     def __init__(self, channel):
         self.channel = channel
         self.node_id = channel.join('client')
+        self.logger = logging.getLogger("vs2lab.lab4.doit.DummyChordClient")
 
     def enter(self):
         self.channel.bind(self.node_id)
 
     def run(self):
-        print("Implement me pls...")
+        nodes = [i.decode() for i in self.channel.channel.smembers('node')]
+        start_node = random.choice(nodes)
+        key = random.randrange(self.channel.MAXPROC)
+        self.channel.send_to([start_node], (constChord.LOOKUP_REQ, key, self.node_id))
+        message = self.channel.receive_from_any()  # Wait for response
+        sender: str = message[0]  # Identify the sender
+        request = message[1]  # And the actual request
+        
+        self.logger.info("Schlüssel {} liegt bei Knoten {}.".format(key, sender))
+        
+        assert request[0] == constChord.LOOKUP_REP and request[1] == key
+ 
         self.channel.send_to(  # a final multicast
             {i.decode() for i in list(self.channel.channel.smembers('node'))},
             constChord.STOP)

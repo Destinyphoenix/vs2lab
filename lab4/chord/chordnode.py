@@ -152,7 +152,10 @@ class ChordNode:
 
                 # look up and return local successor 
                 next_id: int = self.local_successor_node(request[1])
-                self.channel.send_to([sender], (constChord.LOOKUP_REP, next_id))
+                if next_id == self.node_id:
+                    self.channel.send_to([request[2]], (constChord.LOOKUP_REP, request[1], request[2]))
+                else:
+                    self.channel.send_to([str(next_id)], (constChord.LOOKUP_REQ, request[1], request[2]))
 
                 # Finally do a sanity check
                 if not self.channel.exists(next_id):  # probe for existence
