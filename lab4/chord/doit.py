@@ -8,6 +8,7 @@ Chord Application
 """
 
 import logging
+import random
 import sys
 import multiprocessing as mp
 
@@ -29,9 +30,27 @@ class DummyChordClient:
         self.channel.bind(self.node_id)
 
     def run(self):
-        print("Implement me pls...")
-        self.channel.send_to(  # a final multicast
-            {i.decode() for i in list(self.channel.channel.smembers('node'))},
+        # Alle existierenden Knoten aus dem Channel abrufen
+        nodes = [i.decode() for i in self.channel.channel.smembers('node')]
+
+        # Zufälligen Startknoten und zufälligen validen Schlüssel [0, 2^m - 1] wählen
+        target_node = random.choice(nodes)
+        key = random.randrange(self.channel.MAXPROC)
+
+        # Rekursive LOOKUP-Anfrage starten
+        self.channel.send_to([target_node], (constChord.LOOKUP_REQ, key))
+
+        # Auf direkte Antwort vom verantwortlichen Zielknoten warten
+        sender, response = self.channel.receive_from_any()
+        assert response[0] == constChord.LOOKUP_REP
+        succ_id = response[1]
+
+        print(f"Client {self.node_id}: LOOKUP({key:04d}) über Knoten {int(target_node):04d} "
+              f"-> zuständiger Knoten (succ): {succ_id:04d}")
+
+        # Alle Knoten beenden
+        self.channel.send_to(
+            set(nodes),
             constChord.STOP)
 
 
