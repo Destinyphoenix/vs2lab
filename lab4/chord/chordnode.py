@@ -147,12 +147,22 @@ class ChordNode:
                 break
 
             if request[0] == constChord.LOOKUP_REQ:  # A lookup request
-                self.logger.info("Node {:04n} received LOOKUP {:04n} from {:04n}."
-                                 .format(self.node_id, int(request[1]), int(sender)))
+                key = int(request[1])
+                # Ursprünglichen Client merken (falls weitergeleitet, steht er in request[2])
+                origin: str = request[2] if len(request) > 2 else sender
 
-                # look up and return local successor 
-                next_id: int = self.local_successor_node(request[1])
-                self.channel.send_to([sender], (constChord.LOOKUP_REP, next_id))
+                self.logger.info("Node {:04n} received LOOKUP {:04n} from {:04n}."
+                                 .format(self.node_id, key, int(sender)))
+
+                # Besten bekannten Knoten für key bestimmen
+                next_id: int = self.local_successor_node(key)
+
+                if next_id == self.node_id:
+                    # Dieser Knoten ist selbst succ(key) -> Antwort direkt an den Client
+                    self.channel.send_to([origin], (constChord.LOOKUP_REP, self.node_id))
+                else:
+                    # Anfrage rekursiv an den besten bekannten Knoten weiterleiten
+                    self.channel.send_to([str(next_id)], (constChord.LOOKUP_REQ, key, origin))
 
                 # Finally do a sanity check
                 if not self.channel.exists(next_id):  # probe for existence
