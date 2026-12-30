@@ -33,12 +33,16 @@ def create_and_run(num_bits, peer_name, peer_type, proc_class, enter_bar, run_ba
     :param enter_bar: barrier syncing channel population 
     :param run_bar: barrier syncing bootstrap
     """
-    chan = lab_channel.Channel(n_bits=num_bits)
-    proc = proc_class(chan)
-    enter_bar.wait()  # wait for all peers to join the channel
-    proc.init(peer_name, peer_type)  # do some bootstrapping
-    run_bar.wait()  # wait for all peers to finish bootstrapping
-    proc.run()  # start operating
+    try:
+        chan = lab_channel.Channel(n_bits=num_bits)
+        proc = proc_class(chan)
+        enter_bar.wait()  # wait for all peers to join the channel
+        proc.init(peer_name, peer_type)  # do some bootstrapping
+        run_bar.wait()  # wait for all peers to finish bootstrapping
+        proc.run()  # start operating
+    except KeyboardInterrupt:
+        # Ctrl-C reaches every peer (same process group): stop quietly
+        logger.info("{} stopped.".format(peer_name))
 
 
 if __name__ == "__main__":  # if script is started from command line
@@ -75,19 +79,24 @@ if __name__ == "__main__":  # if script is started from command line
             peer_proc.name, peer_type))
         peer_proc.start()
 
-    # terminate a random process after some time (10 seconds)
-    time.sleep(10)
-    proc_id = random.randint(0, len(children) - 1)
-    proc_to_crash = children[proc_id][0]
-    type_to_crash = children[proc_id][1]
-    del children[proc_id]
+    try:
+        # terminate a random process after some time (10 seconds)
+        time.sleep(10)
+        proc_id = random.randint(0, len(children) - 1)
+        proc_to_crash = children[proc_id][0]
+        type_to_crash = children[proc_id][1]
+        del children[proc_id]
 
-    proc_to_crash.terminate()
-    proc_to_crash.join()
+        proc_to_crash.terminate()
+        proc_to_crash.join()
 
-    logger.warning("Process {} of type {} has crashed.".format(
-        proc_to_crash.name, type_to_crash))
+        logger.warning("Process {} of type {} has crashed.".format(
+            proc_to_crash.name, type_to_crash))
 
-    # wait for peer procs to finish
-    for peer_proc in children:
-        peer_proc[0].join()
+        # wait for peer procs to finish
+        for peer_proc in children:
+            peer_proc[0].join()
+    except KeyboardInterrupt:
+        logger.info("Interrupted, waiting for peers to stop.")
+        for peer_proc in children:
+            peer_proc[0].join()

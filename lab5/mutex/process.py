@@ -2,7 +2,7 @@ import logging
 import random
 import time
 
-from constMutex import ENTER, RELEASE, ALLOW, ACTIVE
+from constMutex import ENTER, RELEASE, ALLOW, ACTIVE, HEARTBEAT, HEARTBEAT_INTERVAL, CRASH_TIMEOUT
 
 
 class Process:
@@ -49,6 +49,11 @@ class Process:
         self.peer_name = 'unassigned'  # The original peer name
         self.peer_type = 'unassigned'  # A flag indicating behavior pattern
         self.logger = logging.getLogger("vs2lab.lab5.mutex.process.Process")
+        self.last_heard: dict = {}  # Peer ID -> time of the last message received from it
+        self.last_heartbeat = 0  # Time of the last own heartbeat
+        # Eventually perfect failure detector (van Steen/Tanenbaum, DS4, Note 8.7)
+        self.suspected: set = set()  # Peers suspected to have crashed
+        self.timeout: dict = {}  # Peer ID -> current silence timeout in seconds
 
     def __mapid(self, id='-1'):
         # format channel member address
@@ -103,22 +108,46 @@ class Process:
             processes_with_later_message)
         return first_in_queue and all_have_answered
 
+    def __send_heartbeat(self):
+        # Silence of an alive peer is bounded, so long silence means a crash
+        if time.time() - self.last_heartbeat >= HEARTBEAT_INTERVAL:
+            self.last_heartbeat = time.time()
+            self.channel.send_to(self.other_processes, (self.clock, self.process_id, HEARTBEAT))
+
+    def __detect_crashes(self):
+        now = time.time()
+        for peer in self.other_processes:
+            if peer not in self.suspected and now - self.last_heard[peer] > self.timeout[peer]:
+                self.suspected.add(peer)
+                self.logger.warning("{} suspects crash of {}: silent for {:.1f} s.".format(
+                    self.__mapid(), self.__mapid(peer), now - self.last_heard[peer]))
+
+    def __heard_from(self, peer):
+        self.last_heard[peer] = time.time()  # Every message is a sign of life
+        if peer in self.suspected:
+            # False suspicion: stop suspecting and be more patient with this peer
+            self.suspected.remove(peer)
+            self.timeout[peer] *= 2
+            self.logger.warning("{} no longer suspects {}, timeout raised to {} s.".format(
+                self.__mapid(), self.__mapid(peer), self.timeout[peer]))
+
     def __receive(self):
+        self.__send_heartbeat()
         # Pick up any message
         _receive = self.channel.receive_from(self.other_processes, 3)
         if _receive:
             msg = _receive[1]
+            self.__heard_from(msg[1])
 
             self.clock = max(self.clock, msg[0])  # Adjust clock value...
             self.clock = self.clock + 1  # ...and increment
 
             self.logger.debug("{} received {} from {}.".format(
-                self.__mapid(),
-                "ENTER" if msg[2] == ENTER
-                else "ALLOW" if msg[2] == ALLOW
-                else "RELEASE", self.__mapid(msg[1])))
+                self.__mapid(), msg[2], self.__mapid(msg[1])))
 
-            if msg[2] == ENTER:
+            if msg[2] == HEARTBEAT:
+                pass  # Only liveness information, not queued
+            elif msg[2] == ENTER:
                 self.queue.append(msg)  # Append an ENTER request
                 # and unconditionally allow (don't want to access CS oneself)
                 self.__allow_to_enter(msg[1])
@@ -137,6 +166,7 @@ class Process:
                                         'Clock '+str(msg[0]),
                                         self.__mapid(msg[1]),
                                         msg[2]), self.queue))))
+        self.__detect_crashes()
 
     def init(self, peer_name, peer_type):
         self.channel.bind(self.process_id)
@@ -150,6 +180,9 @@ class Process:
 
         self.peer_name = peer_name  # assign peer name
         self.peer_type = peer_type  # assign peer behavior
+        # Start the silence timers now, all peers are alive after bootstrapping
+        self.last_heard = {peer: time.time() for peer in self.other_processes}
+        self.timeout = {peer: CRASH_TIMEOUT for peer in self.other_processes}
 
         self.logger.info("{} joined channel as {}.".format(
             peer_name, self.__mapid()))

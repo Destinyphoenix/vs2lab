@@ -287,3 +287,8 @@ $RECYCLE.BIN/
 
 # Pipenv lock file (lokal erzeugt)
 Pipfile.lock
+
+### direnv / nix ###
+.direnv/
+.redis/
+result
