@@ -1,0 +1,79 @@
+@startuml aktivitaet
+title Lab 5: Lamport-Mutex mit Absturzerkennung (Aktivität eines Peers)
+
+partition "Peer: run()" {
+start
+:Channel beitreten, Gruppe abfragen (init);
+:last_heard[p] = jetzt, timeout[p] = CRASH_TIMEOUT
+für alle anderen Peers p;
+floating note left
+  Jeder Peer läuft in einem eigenen Prozess
+  (doit.py). Nach 10 s wird ein zufälliger
+  Peer per terminate() abgeschossen.
+end note
+repeat
+  if (ACTIVE und Zufall?) then (ja)
+    :clock += 1
+    ENTER an eigene Queue und alle anderen; <<output>>
+    while (allowed_to_enter?) is (nein)
+      :Nachricht empfangen (__receive);
+    endwhile (ja)
+    note right
+      allowed_to_enter auf der Live-Queue
+      (Queue ohne verdächtige Peers):
+      * eigenes ENTER steht vorne
+      * jeder nicht verdächtige Peer hat
+        eine spätere Nachricht geschickt
+    end note
+    :kritische Sektion (0–2 s);
+    :eigenes ENTER und alle ALLOWs entfernen
+    RELEASE an alle anderen; <<output>>
+  else (nein)
+    if (Zufall?) then (ja)
+      :Nachricht empfangen (__receive);
+    else (nein)
+    endif
+  endif
+repeat while (bis Strg-C)
+stop
+}
+
+partition "__receive() – bei jedem Aufruf" {
+start
+if (letzter Heartbeat ≥ 1 s her?) then (ja)
+  :HEARTBEAT an alle anderen; <<output>>
+endif
+:Nachricht holen (max. 3 s warten); <<input>>
+if (Nachricht erhalten?) then (ja)
+  :last_heard[absender] = jetzt;
+  if (Absender verdächtig?) then (ja)
+    :Verdacht zurücknehmen
+    timeout[absender] *= 2;
+    note right: Note 8.7: eventually\nperfect failure detector
+  endif
+  :clock = max(clock, ts) + 1;
+  switch (Typ?)
+  case (HEARTBEAT)
+    :nur Lebenszeichen,\nnicht in die Queue;
+  case (ENTER)
+    :ENTER in Queue;
+    :ALLOW an Absender; <<output>>
+  case (ALLOW)
+    :ALLOW in Queue;
+  case (RELEASE)
+    :ENTER des Absenders entfernen
+    (muss nicht vorne stehen);
+  endswitch
+  :Queue sortieren, alte ALLOWs vorne löschen;
+else (Timeout)
+  :Timeout mit Queue loggen;
+endif
+while (weiterer Peer p?) is (ja)
+  if (p nicht verdächtig und\njetzt − last_heard[p] > timeout[p]?) then (ja)
+    :p verdächtigen (suspected);
+    note right: Nachrichten von p bleiben\nin der Queue, zählen aber nicht
+  endif
+endwhile (nein)
+stop
+}
+@enduml

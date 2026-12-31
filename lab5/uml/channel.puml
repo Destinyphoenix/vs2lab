@@ -1,0 +1,59 @@
+@startuml channel
+title Lab 5: Kommunikation über lab_channel (Redis als Message-Broker)
+
+participant "Proc-A" as A
+participant "Channel\n(in Prozess A)" as CA
+database "Redis" as R
+participant "Channel\n(in Prozess B)" as CB
+participant "Proc-B" as B
+
+== Anmelden (Konstruktor Process(chan) und init()) ==
+A -> CA : join('proc')
+activate CA
+CA -> R : WATCH members, SMEMBERS members
+R --> CA : {…}
+CA -> R : MULTI: SADD members 'A', SADD proc 'A', EXEC
+note right of CA : zufällige freie ID aus 0 … 2^m−1,\natomar, damit keine ID doppelt vergeben wird
+CA -> R : RPUSH xchan ['A','B'], ['B','A'], …
+CA --> A : 'A'
+deactivate CA
+A -> CA : bind('A')
+note left of CA : merkt sich lokal:\nOS-PID ↔ 'A'
+A -> CA : subgroup('proc')
+CA -> R : SMEMBERS proc
+CA --> A : {'A', 'B', …}
+
+note over B, CB : B meldet sich genauso an
+
+== B wartet auf Nachrichten (receive_from mit Timeout 3 s) ==
+B -> CB : receive_from({'A', …}, 3)
+activate CB
+CB -> R : BLPOP "['A','B']" … 3
+activate R
+note right of R : blockiert, bis eine der\nQueues etwas enthält
+
+== A sendet (send_to, asynchron) ==
+A -> CA : send_to({'B', …}, (4, 'A', ENTER))
+CA -> R : RPUSH "['A','B']" pickle(msg)
+CA --> A : kehrt sofort zurück
+note left of A : A wartet nicht auf B
+
+R --> CB : "['A','B']", pickle(msg)
+deactivate R
+CB --> B : ('A', (4, 'A', ENTER))
+deactivate CB
+
+== Kein Absender sendet etwas ==
+B -> CB : receive_from({'A', …}, 3)
+activate CB
+CB -> R : BLPOP … 3
+R --> CB : nil (nach 3 s)
+CB --> B : None
+deactivate CB
+note right of B : Timeout: "timed out on RECEIVE"
+
+note across
+  Eine Redis-Liste pro Richtung und Paar, z. B. "['A','B']" = alle Nachrichten von A an B (FIFO, persistent, kein Verlust).
+  Der Channel erkennt keine Abstürze: terminate() ruft nie leave() auf, die ID bleibt in members.
+end note
+@enduml

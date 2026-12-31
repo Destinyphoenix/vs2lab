@@ -1,0 +1,47 @@
+@startuml sequenz
+title Lab 5: Absturz eines Peers in der kritischen Sektion (3 Peers)
+
+participant "Proc-A\n(ACTIVE)" as A
+participant "Proc-B\n(PASSIVE)" as B
+participant "Proc-C\n(ACTIVE)" as C
+
+== Normalbetrieb: C betritt die CS ==
+C -> A : ENTER (1, C)
+C -> B : ENTER (1, C)
+A -> C : ALLOW (3, A)
+B -> C : ALLOW (3, B)
+note over C : ENTER vorne, alle haben\nspäter geantwortet
+C -> C : CS betreten
+
+A -> B : ENTER (4, A)
+A -> C : ENTER (4, A)
+B -> A : ALLOW (6, B)
+note over A : wartet noch auf C\n(C ist in der CS)
+
+loop jede Sekunde
+  A -> B : HEARTBEAT
+  B -> A : HEARTBEAT
+end
+
+== C stürzt in der CS ab (terminate) ==
+destroy C
+note over A, B : Kein RELEASE von C: sein ENTER (1, C)\nsteht bei A und B weiter vorne in der Queue
+
+loop bis CRASH_TIMEOUT (10 s)
+  A -> B : HEARTBEAT
+  B -> A : HEARTBEAT
+end
+
+A -> A : C seit > 10 s still:\nverdächtige C
+B -> B : C seit > 10 s still:\nverdächtige C
+
+== Weiterbetrieb ohne C ==
+note over A : Live-Queue ohne C:\n(4, A) ENTER vorne, B hat geantwortet\n→ C wird ignoriert
+A -> A : CS betreten\n"enters CS ignoring suspected [Proc-C]"
+A -> B : RELEASE
+note over B : entfernt ENTER (4, A),\nobwohl (1, C) davor steht
+
+opt Fehlalarm (C lebt doch noch)
+  note over A, B : Kommt später doch eine Nachricht von C,\nwird der Verdacht zurückgenommen und\ntimeout[C] verdoppelt (Note 8.7).\nCs Nachrichten zählen sofort wieder,\nweil sie nie gelöscht wurden.
+end
+@enduml

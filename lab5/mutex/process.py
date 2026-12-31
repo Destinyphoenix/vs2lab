@@ -75,6 +75,15 @@ class Process:
                 if len(self.queue) == 0:
                     break
 
+    def __live_queue(self):
+        # View of the queue without suspected peers; their messages are kept
+        # so that a withdrawn suspicion restores them (Note 8.7)
+        live = [m for m in self.queue if m[1] not in self.suspected]
+        # A suspected ENTER at the head can shadow old ALLOWs, see __cleanup_queue
+        while live and live[0][2] == ALLOW:
+            del live[0]
+        return live
+
     def __request_to_enter(self):
         self.clock = self.clock + 1  # Increment clock value
         request_msg = (self.clock, self.process_id, ENTER)
@@ -88,11 +97,12 @@ class Process:
         self.channel.send_to([requester], msg)  # Permit other
 
     def __release(self):
-        # need to be first in queue to issue a release
-        assert self.queue[0][1] == self.process_id, 'State error: inconsistent local RELEASE'
+        # need to be first in queue (ignoring suspected peers) to issue a release
+        assert self.__live_queue()[0][1] == self.process_id, 'State error: inconsistent local RELEASE'
 
-        # construct new queue from later ENTER requests (removing all ALLOWS)
-        tmp = [r for r in self.queue[1:] if r[2] == ENTER]
+        # construct new queue from other ENTER requests (removing all ALLOWS and
+        # the own ENTER, which may be behind the ENTER of a suspected peer)
+        tmp = [r for r in self.queue if r[2] == ENTER and r[1] != self.process_id]
         self.queue = tmp  # and copy to new queue
         self.clock = self.clock + 1  # Increment clock value
         msg = (self.clock, self.process_id, RELEASE)
@@ -100,16 +110,17 @@ class Process:
         self.channel.send_to(self.other_processes, msg)
 
     def __allowed_to_enter(self):
+        # Suspected peers are ignored: neither their ENTER nor their answer counts
+        queue = self.__live_queue()
         # See who has sent a message (the set will hold at most one element per sender)
-        processes_with_later_message = set([req[1] for req in self.queue[1:]])
-        # Access granted if this process is first in queue and all others have answered (logically) later
-        first_in_queue = self.queue[0][1] == self.process_id
-        all_have_answered = len(self.other_processes) == len(
-            processes_with_later_message)
+        processes_with_later_message = set([req[1] for req in queue[1:]])
+        # Access granted if this process is first in queue and all live others have answered (logically) later
+        first_in_queue = queue[0][1] == self.process_id
+        all_have_answered = set(self.other_processes) - self.suspected <= processes_with_later_message
         return first_in_queue and all_have_answered
 
     def __send_heartbeat(self):
-        # Silence of an alive peer is bounded, so long silence means a crash
+        # Silence of an alive peer is bounded, so long silence suggests a crash
         if time.time() - self.last_heartbeat >= HEARTBEAT_INTERVAL:
             self.last_heartbeat = time.time()
             self.channel.send_to(self.other_processes, (self.clock, self.process_id, HEARTBEAT))
@@ -154,9 +165,11 @@ class Process:
             elif msg[2] == ALLOW:
                 self.queue.append(msg)  # Append an ALLOW
             elif msg[2] == RELEASE:
-                # assure release requester indeed has access (his ENTER is first in queue)
-                assert self.queue[0][1] == msg[1] and self.queue[0][2] == ENTER, 'State error: inconsistent remote RELEASE'
-                del (self.queue[0])  # Just remove first message
+                # The requester's ENTER need not be first: it may have ignored a
+                # crashed peer whose ENTER is still ahead in this queue
+                enter = [m for m in self.queue if m[1] == msg[1] and m[2] == ENTER]
+                assert enter, 'State error: inconsistent remote RELEASE'
+                self.queue.remove(enter[0])
 
             self.__cleanup_queue()  # Finally sort and cleanup the queue
         else:
@@ -207,6 +220,9 @@ class Process:
                 sleep_time = random.randint(0, 2000)
                 self.logger.debug("{} enters CS for {} milliseconds."
                                   .format(self.__mapid(), sleep_time))
+                if self.suspected:
+                    self.logger.info("{} enters CS ignoring suspected {}.".format(
+                        self.__mapid(), [self.__mapid(p) for p in self.suspected]))
                 print(" CS <- {}".format(self.__mapid()))
                 time.sleep(sleep_time/1000)
 
